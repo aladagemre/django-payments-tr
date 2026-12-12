@@ -1164,6 +1164,45 @@ class TestCheckoutFormResultResponse:
         assert "SUCCESS" in str_repr
 
 
+class TestProviderCheckoutBuyerIp:
+    """The buyer IP must reach the iyzico CheckoutFormInitialize request."""
+
+    def test_create_payment_sends_buyer_ip(self):
+        """IyzicoProvider.create_payment -> request body buyer carries ``ip``."""
+        from types import SimpleNamespace
+
+        from payments_tr.providers.base import BuyerInfo
+        from payments_tr.providers.iyzico.provider import IyzicoProvider
+
+        with patch("payments_tr.providers.iyzico.client.iyzipay.CheckoutFormInitialize") as mock:
+            mock.return_value.create.return_value = {
+                "status": "success",
+                "token": "checkout-token-abc123",
+                "checkoutFormContent": "<div>Checkout Form</div>",
+                "paymentPageUrl": "https://checkout.iyzico.com/payment/abc123",
+                "tokenExpireTime": 1800,
+                "conversationId": "42",
+            }
+
+            result = IyzicoProvider().create_payment(
+                SimpleNamespace(id=42, amount=10000),
+                callback_url="https://example.com/callback/",
+                buyer_info=BuyerInfo(
+                    id="BY123",
+                    email="john@example.com",
+                    name="John",
+                    surname="Doe",
+                    phone="+905551234567",
+                    identity_number="11111111111",
+                    ip="85.105.1.2",
+                ),
+            )
+
+        assert result.success is True, result.error_message
+        request_body = mock.return_value.create.call_args.args[0]
+        assert request_body["buyer"]["ip"] == "85.105.1.2"
+
+
 class TestCreateCheckoutForm:
     """Test create_checkout_form() method."""
 

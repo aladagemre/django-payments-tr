@@ -7,10 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Security remediation release. Fixes a set of findings from a defensive
-security audit. The headline change corrects the iyzico webhook signature
-scheme; integrators relying on `verify_webhook_signature` must read the
-behaviour note below.
+## [0.6.1] - 2026-12-12
+
+Patch release. Fixes the buyer IP being dropped from iyzico requests and
+ships the security remediation work below. The headline security change
+corrects the iyzico webhook signature scheme; integrators relying on
+`verify_webhook_signature` must read the behaviour note below.
+
+### Fixed
+
+- **iyzico requests no longer drop `buyer.ip`.** `format_buyer_data` rebuilt
+  the buyer dict from a fixed field list and silently discarded `ip`, so
+  `IyzicoProvider.create_payment` -> `IyzicoClient.create_checkout_form` (and
+  every other caller of `format_buyer_data`) sent a buyer without the IP that
+  `BuyerInfo.to_dict()` supplies, although iyzico's Checkout Form and payment
+  APIs list `buyer.ip` as required. The IP is now passed through when the
+  input has a non-empty one; when it has none, no value is invented.
+- **`payments_tr.__version__` was stale** (`"0.3.1"`); it now matches the
+  package version.
 
 ### Security (behaviour change — read this)
 

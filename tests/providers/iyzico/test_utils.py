@@ -539,6 +539,43 @@ class TestFormatBuyerData:
 
         assert result["gsmNumber"] == "+905551234567"
 
+    def test_keeps_ip_when_provided(self):
+        """The buyer IP is required by iyzico and must survive formatting."""
+        buyer = {
+            "id": "123",
+            "name": "John",
+            "surname": "Doe",
+            "email": "john@example.com",
+            "identityNumber": "11111111111",
+            "registrationAddress": "Test Address",
+            "city": "Istanbul",
+            "country": "Turkey",
+            "ip": "85.105.1.2",
+        }
+
+        result = format_buyer_data(buyer)
+
+        assert result["ip"] == "85.105.1.2"
+
+    @pytest.mark.parametrize("buyer_extra", [{}, {"ip": ""}, {"ip": None}])
+    def test_omits_ip_when_not_provided(self, buyer_extra):
+        """No IP is invented when the input buyer has none."""
+        buyer = {
+            "id": "123",
+            "name": "John",
+            "surname": "Doe",
+            "email": "john@example.com",
+            "identityNumber": "11111111111",
+            "registrationAddress": "Test Address",
+            "city": "Istanbul",
+            "country": "Turkey",
+            **buyer_extra,
+        }
+
+        result = format_buyer_data(buyer)
+
+        assert "ip" not in result
+
     def test_rejects_missing_required_fields(self):
         """Test rejection when required fields are missing."""
         buyer = {

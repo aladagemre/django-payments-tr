@@ -640,7 +640,7 @@ def format_buyer_data(buyer: dict[str, Any]) -> dict[str, Any]:
     if gsm_number and not gsm_number.startswith("+"):
         gsm_number = f"+{gsm_number}"
 
-    return {
+    formatted = {
         "id": str(buyer["id"]),
         "name": buyer["name"],
         "surname": buyer["surname"],
@@ -652,6 +652,13 @@ def format_buyer_data(buyer: dict[str, Any]) -> dict[str, Any]:
         "country": buyer["country"],
         "zipCode": buyer.get("zipCode", ""),
     }
+
+    # iyzico lists ``buyer.ip`` as a required field. Pass it through when the
+    # caller supplied one; never invent a value (it feeds fraud/3DS scoring).
+    if buyer.get("ip"):
+        formatted["ip"] = buyer["ip"]
+
+    return formatted
 
 
 def format_address_data(address: dict[str, Any], contact_name: str | None = None) -> dict[str, Any]:
