@@ -95,6 +95,9 @@ pythonpath = ["src", "tests"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 asyncio_mode = "auto"
+markers = [
+    "live: hits the real iyzico sandbox; needs IYZICO_LIVE_TESTS=1 and real keys (never run in CI)",
+]
 
 [tool.ruff]
 target-version = "py312"

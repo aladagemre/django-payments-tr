@@ -150,3 +150,36 @@ def reset_signal_receivers():
     # Restore original receivers
     for signal in signal_list:
         signal.receivers = original_receivers[signal]
+
+
+@pytest.fixture
+def http_response_factory():
+    """Build a genuine ``http.client.HTTPResponse`` carrying a JSON body.
+
+    The iyzipay SDK's ``create``/``retrieve`` return the raw HTTP response
+    object (not a dict), so tests that exercise the SDK boundary must feed
+    that type, not a pre-parsed dict.
+    """
+    import http.client
+    import io
+    import json
+
+    class _FakeSocket:
+        def __init__(self, data: bytes) -> None:
+            self._data = data
+
+        def makefile(self, *args, **kwargs):
+            return io.BytesIO(self._data)
+
+    def factory(payload: dict) -> http.client.HTTPResponse:
+        body = json.dumps(payload).encode("utf-8")
+        raw = (
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+            + body
+        )
+        response = http.client.HTTPResponse(_FakeSocket(raw))  # type: ignore[arg-type]
+        response.begin()
+        return response
+
+    return factory

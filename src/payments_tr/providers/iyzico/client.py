@@ -7,10 +7,13 @@ handling configuration, error translation, and response normalization.
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
+from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from urllib.parse import urlsplit
 
 import iyzipay
 import iyzipay.iyzipay_resource as _iyzipay_resource
@@ -56,6 +59,29 @@ logger = logging.getLogger(__name__)
 _ORIGINAL_IYZIPAY_CONNECT = _iyzipay_resource.IyzipayResource.connect
 
 
+def _accepts_pki(get_http_header: Callable[..., Any]) -> bool:
+    """Whether an iyzipay ``get_http_header`` takes a trailing ``pki`` argument.
+
+    iyzipay <= 1.0.45 declares ``(self, url, options, body_str, pki_string)``;
+    1.0.46 dropped the PKI/v1 fallback and declares ``(self, url, options,
+    body_str)``.
+    """
+    params = inspect.signature(get_http_header).parameters.values()
+    if any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in params):
+        return True
+    positional = [
+        p
+        for p in params
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    # ``self`` + url + options + body_str (+ pki)
+    return len(positional) >= 5
+
+
+# Decided once at import: which ``get_http_header`` shape is installed.
+_GET_HTTP_HEADER_ACCEPTS_PKI = _accepts_pki(_iyzipay_resource.IyzipayResource.get_http_header)
+
+
 def _iyzipay_connect_with_timeout(
     self: _iyzipay_resource.IyzipayResource,
     method: str,
@@ -66,15 +92,22 @@ def _iyzipay_connect_with_timeout(
 ) -> Any:
     """Replacement for ``IyzipayResource.connect`` that honours a timeout.
 
-    Mirrors the upstream signature and behaviour byte-for-byte except that
-    the underlying ``HTTPSConnection`` is constructed with an explicit
-    ``timeout=`` so a hung Iyzico endpoint cannot block a worker thread
-    indefinitely.
+    Mirrors the upstream behaviour except that the underlying
+    ``HTTPSConnection`` is constructed with an explicit ``timeout=`` so a hung
+    Iyzico endpoint cannot block a worker thread indefinitely. ``pki`` is
+    optional because iyzipay 1.0.46+ no longer passes it; it is forwarded to
+    ``get_http_header`` only on iyzipay versions whose signature accepts it.
     """
     timeout = iyzico_settings.connection_timeout
-    connection = self.httplib.HTTPSConnection(options["base_url"], timeout=timeout)
+    # ``IYZICO_BASE_URL`` is validated as a full ``https://`` URL, but
+    # ``HTTPSConnection`` wants a bare host (a scheme raises "nonnumeric port").
+    host = urlsplit(options["base_url"]).netloc or options["base_url"]
+    connection = self.httplib.HTTPSConnection(host, timeout=timeout)
     body_str = json.dumps(request_body_dict)
-    header = self.get_http_header(url, options, body_str, pki)
+    if _GET_HTTP_HEADER_ACCEPTS_PKI:
+        header = self.get_http_header(url, options, body_str, pki)
+    else:
+        header = self.get_http_header(url, options, body_str)
     connection.request(method, url, body_str, header)
     return connection.getresponse()
 
@@ -978,7 +1011,13 @@ class IyzicoClient:
                 error_code="CHECKOUT_FORM_ERROR",
             ) from e
 
-    def retrieve_checkout_form(self, token: str) -> CheckoutFormResultResponse:
+    def retrieve_checkout_form(
+        self,
+        token: str,
+        *,
+        locale: str | None = None,
+        conversation_id: str | None = None,
+    ) -> CheckoutFormResultResponse:
         """
         Retrieve checkout form result after user completes payment.
 
@@ -987,6 +1026,11 @@ class IyzicoClient:
 
         Args:
             token: Checkout form token from callback
+            locale: Response locale (default: the ``IYZICO_LOCALE`` setting).
+                iyzipay builds its request signature from ``locale`` and
+                ``conversationId``, so both are always sent.
+            conversation_id: Conversation id to echo back. Defaults to an
+                empty string, which iyzipay treats as "not set".
 
         Returns:
             CheckoutFormResultResponse with payment result
@@ -1014,7 +1058,11 @@ class IyzicoClient:
 
         try:
             # Call Iyzico Checkout Form Retrieve API
-            request_data = {"token": token}
+            request_data = {
+                "locale": locale or self.settings.locale,
+                "conversationId": conversation_id or "",
+                "token": token,
+            }
             checkout_form = iyzipay.CheckoutForm()
             raw_response = checkout_form.retrieve(request_data, self.get_options())
 

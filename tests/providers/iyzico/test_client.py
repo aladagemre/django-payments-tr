@@ -1203,6 +1203,156 @@ class TestProviderCheckoutBuyerIp:
         assert request_body["buyer"]["ip"] == "85.105.1.2"
 
 
+class TestIyzipayWireCompatibility:
+    """Exercise the real iyzipay SDK with only the socket layer faked.
+
+    iyzipay's ``create``/``retrieve`` return the raw ``http.client.HTTPResponse``
+    and the SDK's internal signatures differ between 1.0.45 and 1.0.46, so
+    these tests must not stub at the ``CheckoutForm*`` class level.
+    """
+
+    @pytest.fixture
+    def http_connection(self):
+        """Patch ``http.client.HTTPSConnection``; yields the connection mock."""
+        with patch("http.client.HTTPSConnection") as https:
+            yield https.return_value
+
+    def test_create_checkout_form_reads_raw_http_response(
+        self, http_connection, http_response_factory
+    ):
+        http_connection.getresponse.return_value = http_response_factory({
+            "status": "success",
+            "token": "tok-1",
+            "paymentPageUrl": "https://sandbox-cpp.iyzipay.com?token=tok-1&lang=tr",
+            "conversationId": "c1",
+        })
+
+        response = IyzicoClient().create_checkout_form(
+            order_data={
+                "conversationId": "c1",
+                "price": "100.00",
+                "paidPrice": "100.00",
+                "currency": "TRY",
+                "basketId": "B1",
+            },
+            buyer={
+                "id": "BY1",
+                "name": "Ayse",
+                "surname": "Yilmaz",
+                "email": "ayse@example.com",
+                "identityNumber": "11111111111",
+                "registrationAddress": "Adres",
+                "city": "Istanbul",
+                "country": "Turkey",
+                "ip": "85.105.1.2",
+            },
+            billing_address={
+                "address": "Adres",
+                "city": "Istanbul",
+                "country": "Turkey",
+                "zipCode": "34000",
+            },
+            callback_url="https://example.com/callback/",
+            basket_items=[
+                {
+                    "id": "I1",
+                    "name": "Item",
+                    "category1": "Service",
+                    "itemType": "VIRTUAL",
+                    "price": "100.00",
+                }
+            ],
+        )
+
+        assert response.is_successful() is True
+        assert response.token == "tok-1"
+        sent = json.loads(http_connection.request.call_args.args[2])
+        assert sent["buyer"]["ip"] == "85.105.1.2"
+
+    def test_retrieve_checkout_form_reads_raw_http_response_and_sends_locale_and_conversation_id(
+        self, http_connection, http_response_factory
+    ):
+        http_connection.getresponse.return_value = http_response_factory({
+            "status": "failure",
+            "errorMessage": "Gönderilen tokena ait ödeme bilgisi bulunamadı",
+        })
+
+        response = IyzicoClient().retrieve_checkout_form("tok-1")
+
+        assert response.error_message == "Gönderilen tokena ait ödeme bilgisi bulunamadı"
+        sent = json.loads(http_connection.request.call_args.args[2])
+        assert sent["token"] == "tok-1"
+        assert sent["locale"] == "tr"
+        assert isinstance(sent["conversationId"], str)
+
+    def test_retrieve_checkout_form_honours_locale_and_conversation_id(
+        self, http_connection, http_response_factory
+    ):
+        http_connection.getresponse.return_value = http_response_factory({"status": "success"})
+
+        IyzicoClient().retrieve_checkout_form("tok-1", locale="en", conversation_id="order-9")
+
+        sent = json.loads(http_connection.request.call_args.args[2])
+        assert sent["locale"] == "en"
+        assert sent["conversationId"] == "order-9"
+
+
+class TestGetHttpHeaderCompatibility:
+    """``connect`` wrapper must work with both iyzipay get_http_header shapes."""
+
+    @staticmethod
+    def _make_self(header_cls):
+        resource = header_cls()
+        resource.httplib = Mock()
+        return resource
+
+    def test_detects_signature_shape(self):
+        from payments_tr.providers.iyzico.client import _accepts_pki
+
+        class V45:
+            def get_http_header(self, url, options=None, body_str=None, pki_string=None):
+                return {}
+
+        class V46:
+            def get_http_header(self, url, options=None, body_str=None):
+                return {}
+
+        assert _accepts_pki(V45.get_http_header) is True
+        assert _accepts_pki(V46.get_http_header) is False
+
+    @pytest.mark.parametrize("accepts_pki", [True, False])
+    def test_connect_wrapper_passes_pki_only_when_supported(self, accepts_pki):
+        from payments_tr.providers.iyzico import client as client_module
+
+        calls = []
+
+        class V45:
+            def get_http_header(self, url, options=None, body_str=None, pki_string=None):
+                calls.append((url, body_str, pki_string))
+                return {}
+
+        class V46:
+            def get_http_header(self, url, options=None, body_str=None):
+                calls.append((url, body_str))
+                return {}
+
+        resource = self._make_self(V45 if accepts_pki else V46)
+        with patch.object(client_module, "_GET_HTTP_HEADER_ACCEPTS_PKI", accepts_pki):
+            # 1.0.46 call shape: no ``pki`` argument at all.
+            client_module._iyzipay_connect_with_timeout(
+                resource, "POST", "/x", {"base_url": "h"}, {"a": 1}
+            )
+            # 1.0.45 call shape: pki passed positionally.
+            client_module._iyzipay_connect_with_timeout(
+                resource, "POST", "/x", {"base_url": "h"}, {"a": 1}, "PKI"
+            )
+
+        if accepts_pki:
+            assert calls == [("/x", '{"a": 1}', None), ("/x", '{"a": 1}', "PKI")]
+        else:
+            assert calls == [("/x", '{"a": 1}'), ("/x", '{"a": 1}')]
+
+
 class TestCreateCheckoutForm:
     """Test create_checkout_form() method."""
 

@@ -81,4 +81,6 @@ class TestIyzicoConnectionTimeout:
                 request_body_dict={"foo": "bar"},
             )
 
-        fake_https.assert_called_once_with("https://sandbox-api.iyzipay.com", timeout=12.0)
+        # ``http.client.HTTPSConnection`` wants a bare host; passing the
+        # ``https://`` URL raises "nonnumeric port".
+        fake_https.assert_called_once_with("sandbox-api.iyzipay.com", timeout=12.0)
