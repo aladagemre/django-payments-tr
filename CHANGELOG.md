@@ -7,12 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.6.1] - 2026-12-12
+## [0.7.0] - 2026-12-12
 
-Patch release. Fixes the buyer IP being dropped from iyzico requests and
-ships the security remediation work below. The headline security change
-corrects the iyzico webhook signature scheme; integrators relying on
-`verify_webhook_signature` must read the behaviour note below.
+Minor release. Makes the iyzico integration work against the real iyzipay SDK
+and sandbox, stops dropping `buyer.ip`, and ships the security remediation
+below. It contains behaviour changes, hence the minor bump.
+
+### Upgrade notes (behaviour changes)
+
+- **Webhook verification** now uses iyzico's `X-IYZ-SIGNATURE-V3` scheme keyed
+  by `IYZICO_SECRET_KEY` (not a separate webhook secret over the raw body),
+  and the `webhook_received` signal gains `confirmed`, `status` and
+  `signature_verified` keyword arguments.
+- **`IYZICO_BASE_URL`** defaults to production and must be `https://` plus a
+  known iyzico host (`https://api.iyzipay.com` or
+  `https://sandbox-api.iyzipay.com`). Scheme-less values are rejected.
+- **Real-SDK fixes**: the client now works against the real iyzipay SDK
+  (raw HTTP response parsing, bare-host connection, `retrieve_checkout_form`
+  signature fields) and supports both iyzipay 1.0.45 and 1.0.46.
 
 ### Fixed
 
