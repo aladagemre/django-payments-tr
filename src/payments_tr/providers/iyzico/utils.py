@@ -526,10 +526,10 @@ def generate_conversation_id(prefix: str = "") -> str:
 
 def parse_iyzico_response(raw_response: Any) -> dict[str, Any]:
     """
-    Parse Iyzico API response (handles both bytes and dict).
+    Parse Iyzico API response (dict, bytes, str or an HTTP response object).
 
-    The iyzipay SDK sometimes returns bytes, sometimes dict.
-    This normalizes to dict.
+    The iyzipay SDK returns the raw ``http.client.HTTPResponse`` (older
+    code paths may hand back bytes or a dict). This normalizes to dict.
 
     Args:
         raw_response: Response from iyzipay SDK
@@ -564,6 +564,17 @@ def parse_iyzico_response(raw_response: Any) -> dict[str, Any]:
         except json.JSONDecodeError as e:
             logger.error(f"Failed to parse string response: {e}")
             return {"error": "Failed to parse response", "status": "failure"}
+
+    # iyzipay's ``create``/``retrieve`` return the raw ``http.client.HTTPResponse``
+    # (anything file-like with ``read()``): read the body and parse it as JSON.
+    if callable(getattr(raw_response, "read", None)):
+        try:
+            body = raw_response.read()
+        except Exception as e:
+            logger.error(f"Failed to read response body: {e}")
+            return {"error": "Failed to read response", "status": "failure"}
+        if isinstance(body, (bytes, str)):
+            return parse_iyzico_response(body)
 
     # Unknown type
     logger.error(f"Unknown response type: {type(raw_response)}")
@@ -640,7 +651,7 @@ def format_buyer_data(buyer: dict[str, Any]) -> dict[str, Any]:
     if gsm_number and not gsm_number.startswith("+"):
         gsm_number = f"+{gsm_number}"
 
-    return {
+    formatted = {
         "id": str(buyer["id"]),
         "name": buyer["name"],
         "surname": buyer["surname"],
@@ -652,6 +663,13 @@ def format_buyer_data(buyer: dict[str, Any]) -> dict[str, Any]:
         "country": buyer["country"],
         "zipCode": buyer.get("zipCode", ""),
     }
+
+    # iyzico lists ``buyer.ip`` as a required field. Pass it through when the
+    # caller supplied one; never invent a value (it feeds fraud/3DS scoring).
+    if buyer.get("ip"):
+        formatted["ip"] = buyer["ip"]
+
+    return formatted
 
 
 def format_address_data(address: dict[str, Any], contact_name: str | None = None) -> dict[str, Any]:

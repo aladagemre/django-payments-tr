@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "django-payments-tr"
-version = "0.6.0"
+version = "0.7.0"
 description = "Payment processing for Django with Turkey-specific features (iyzico, Stripe, EFT, KDV)"
 readme = "README.md"
 license = "MIT"
@@ -95,6 +95,9 @@ pythonpath = ["src", "tests"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 asyncio_mode = "auto"
+markers = [
+    "live: hits the real iyzico sandbox; needs IYZICO_LIVE_TESTS=1 and real keys (never run in CI)",
+]
 
 [tool.ruff]
 target-version = "py312"

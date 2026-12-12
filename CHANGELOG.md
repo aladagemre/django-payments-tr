@@ -7,10 +7,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Security remediation release. Fixes a set of findings from a defensive
-security audit. The headline change corrects the iyzico webhook signature
-scheme; integrators relying on `verify_webhook_signature` must read the
-behaviour note below.
+## [0.7.0] - 2026-12-12
+
+Minor release. Makes the iyzico integration work against the real iyzipay SDK
+and sandbox, stops dropping `buyer.ip`, and ships the security remediation
+below. It contains behaviour changes, hence the minor bump.
+
+### Upgrade notes (behaviour changes)
+
+- **Webhook verification** now uses iyzico's `X-IYZ-SIGNATURE-V3` scheme keyed
+  by `IYZICO_SECRET_KEY` (not a separate webhook secret over the raw body),
+  and the `webhook_received` signal gains `confirmed`, `status` and
+  `signature_verified` keyword arguments.
+- **`IYZICO_BASE_URL`** defaults to production and must be `https://` plus a
+  known iyzico host (`https://api.iyzipay.com` or
+  `https://sandbox-api.iyzipay.com`). Scheme-less values are rejected.
+- **Real-SDK fixes**: the client now works against the real iyzipay SDK
+  (raw HTTP response parsing, bare-host connection, `retrieve_checkout_form`
+  signature fields) and supports both iyzipay 1.0.45 and 1.0.46.
+
+### Fixed
+
+- **iyzico requests no longer drop `buyer.ip`.** `format_buyer_data` rebuilt
+  the buyer dict from a fixed field list and silently discarded `ip`, so
+  `IyzicoProvider.create_payment` -> `IyzicoClient.create_checkout_form` (and
+  every other caller of `format_buyer_data`) sent a buyer without the IP that
+  `BuyerInfo.to_dict()` supplies, although iyzico's Checkout Form and payment
+  APIs list `buyer.ip` as required. The IP is now passed through when the
+  input has a non-empty one; when it has none, no value is invented.
+- **Every iyzico call failed on iyzipay 1.0.46.** The patched
+  `IyzipayResource.connect` always called `get_http_header(url, options,
+  body_str, pki)`, but 1.0.46 (latest on PyPI) dropped the `pki_string`
+  parameter, giving a `TypeError`. Whether the installed `get_http_header`
+  accepts `pki` is now detected once at import (`inspect.signature`), and the
+  wrapper works on both 1.0.45 and 1.0.46 (its `pki` argument is optional).
+- **`IYZICO_BASE_URL` with its required `https://` scheme broke the HTTP
+  connection.** The wrapper handed the full URL to
+  `http.client.HTTPSConnection` ("nonnumeric port"); it now passes the bare
+  host.
+- **iyzico responses were never parsed.** iyzipay's `create`/`retrieve` return
+  the raw `http.client.HTTPResponse`, which `parse_iyzico_response` did not
+  recognise ("Unknown response type"), so every checkout form creation failed.
+  Objects with `read()` are now read, decoded as UTF-8 and parsed like bytes.
+- **`retrieve_checkout_form` crashed on iyzipay 1.0.45** (`TypeError: can only
+  concatenate str (not "NoneType") to str`) because iyzipay builds its request
+  signature from `locale` and `conversationId`, which were not sent. It now
+  sends `locale` (default: `IYZICO_LOCALE`) and `conversationId` (default
+  `""`, which the sandbox accepts), and takes optional `locale=` and
+  `conversation_id=` keyword arguments.
+- **`payments_tr.__version__` was stale** (`"0.3.1"`); it now matches the
+  package version.
 
 ### Security (behaviour change — read this)
 

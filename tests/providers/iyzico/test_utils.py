@@ -420,6 +420,39 @@ class TestParseIyzicoResponse:
 
         assert result == response_dict
 
+    def test_parses_http_response_object(self, http_response_factory):
+        """iyzipay returns the raw ``http.client.HTTPResponse``; read and parse it."""
+        payload = {"status": "success", "errorMessage": "Gönderilen token"}
+
+        result = parse_iyzico_response(http_response_factory(payload))
+
+        assert result == payload
+
+    def test_parses_object_with_read_returning_bytes(self):
+        """Any file-like object with ``read()`` is decoded as UTF-8 JSON."""
+
+        class Reader:
+            def read(self):
+                return '{"status": "success", "n": "ç"}'.encode()
+
+        assert parse_iyzico_response(Reader()) == {"status": "success", "n": "ç"}
+
+    def test_handles_unreadable_or_invalid_http_response(self):
+        """A failing ``read()`` or non-JSON body yields the failure dict."""
+
+        class Broken:
+            def read(self):
+                raise OSError("connection reset")
+
+        class NotJson:
+            def read(self):
+                return b"<html>502</html>"
+
+        for resp in (Broken(), NotJson()):
+            result = parse_iyzico_response(resp)
+            assert result["status"] == "failure"
+            assert "error" in result
+
     def test_handles_invalid_json_bytes(self):
         """Test handling of invalid JSON bytes."""
         response = b"not valid json"
@@ -538,6 +571,43 @@ class TestFormatBuyerData:
         result = format_buyer_data(buyer)
 
         assert result["gsmNumber"] == "+905551234567"
+
+    def test_keeps_ip_when_provided(self):
+        """The buyer IP is required by iyzico and must survive formatting."""
+        buyer = {
+            "id": "123",
+            "name": "John",
+            "surname": "Doe",
+            "email": "john@example.com",
+            "identityNumber": "11111111111",
+            "registrationAddress": "Test Address",
+            "city": "Istanbul",
+            "country": "Turkey",
+            "ip": "85.105.1.2",
+        }
+
+        result = format_buyer_data(buyer)
+
+        assert result["ip"] == "85.105.1.2"
+
+    @pytest.mark.parametrize("buyer_extra", [{}, {"ip": ""}, {"ip": None}])
+    def test_omits_ip_when_not_provided(self, buyer_extra):
+        """No IP is invented when the input buyer has none."""
+        buyer = {
+            "id": "123",
+            "name": "John",
+            "surname": "Doe",
+            "email": "john@example.com",
+            "identityNumber": "11111111111",
+            "registrationAddress": "Test Address",
+            "city": "Istanbul",
+            "country": "Turkey",
+            **buyer_extra,
+        }
+
+        result = format_buyer_data(buyer)
+
+        assert "ip" not in result
 
     def test_rejects_missing_required_fields(self):
         """Test rejection when required fields are missing."""
